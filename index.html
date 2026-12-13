@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Neon Drift — Quick Arcade Game</title>
+<meta name="description" content="Neon Drift: a 2-minute neon arcade game. Steer the ship, grab amber orbs, dodge magenta shards.">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#050816;color:#e8f6ff;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
+  #wrap{height:100dvh;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px}
+  header{width:min(520px,100%);display:flex;justify-content:space-between;align-items:center;gap:8px}
+  h1{font-size:22px;margin:0;letter-spacing:.18em;text-transform:uppercase;color:#7df9ff;text-shadow:0 0 14px #00cfff}
+  .hud{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;font-size:13px}
+  .pill{background:rgba(20,35,70,.75);border:1px solid rgba(125,249,255,.35);border-radius:999px;padding:4px 9px;white-space:nowrap}
+  #stage{position:relative;width:min(520px,100%);flex:1;min-height:340px}
+  canvas{position:absolute;inset:0;width:100%;height:100%;border:1px solid rgba(125,249,255,.45);border-radius:18px;background:radial-gradient(120% 90% at 50% 0%,#12265c 0%,#050816 62%);box-shadow:0 0 34px rgba(0,207,255,.25),inset 0 0 60px rgba(0,207,255,.08);touch-action:none}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px;background:rgba(3,6,20,.62);border-radius:18px;backdrop-filter:blur(2px)}
+  .overlay[hidden]{display:none}
+  .overlay h2{margin:0;font-size:30px;letter-spacing:.14em;color:#fff;text-shadow:0 0 16px #ff2ea6}
+  .overlay p{margin:0;max-width:380px;line-height:1.45;color:#cfefff}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  button{appearance:none;border:1px solid rgba(125,249,255,.6);background:rgba(10,30,60,.9);color:#e8f6ff;border-radius:999px;padding:10px 16px;font-weight:700;cursor:pointer}
+  button.primary{background:linear-gradient(90deg,#00cfff,#ff2ea6);border:0;color:white;box-shadow:0 0 18px rgba(255,46,166,.45)}
+  button[aria-pressed="true"]{background:#123a6e;outline:2px solid #ffd166}
+  #controls{width:min(520px,100%);display:flex;justify-content:space-between;gap:8px;align-items:center}
+  #hint{font-size:12px;color:#9fd8ef;text-align:center;width:min(520px,100%)}
+  table{border-collapse:collapse;min-width:240px}
+  td,th{padding:4px 10px;border-bottom:1px solid rgba(125,249,255,.2);text-align:left}
+  .newbest{color:#ffd166;font-weight:800;letter-spacing:.08em}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>Neon Drift</h1>
+    <div class="hud">
+      <span class="pill" id="scorePill">Score 0</span>
+      <span class="pill" id="livesPill">♥♥♥</span>
+      <span class="pill" id="levelPill">Level 1</span>
+      <span class="pill" id="bestPill">Best 0</span>
+    </div>
+  </header>
+
+  <div id="stage">
+    <canvas id="game" width="520" height="640" aria-label="Neon Drift game canvas"></canvas>
+
+    <section class="overlay" id="menu">
+      <h2>NEON DRIFT</h2>
+      <p>Drag (or arrow keys / WASD) to steer. Grab <b style="color:#ffd166">amber orbs</b> to build streaks, dodge <b style="color:#ff5fc8">magenta shards</b>, and pick up shields and hearts to survive.</p>
+      <div class="row" role="group" aria-label="Speed">
+        <button class="speed" data-speed="chill" aria-pressed="false">Chill ×1</button>
+        <button class="speed" data-speed="normal" aria-pressed="true">Normal ×2</button>
+        <button class="speed" data-speed="turbo" aria-pressed="false">Turbo ×3</button>
+      </div>
+      <button class="primary" id="playBtn">▶ Play</button>
+      <div id="menuScores"></div>
+    </section>
+
+    <section class="overlay" id="pauseOverlay" hidden>
+      <h2>PAUSED</h2>
+      <button class="primary" id="resumeBtn">Resume</button>
+      <button id="quitBtn">Quit to menu</button>
+    </section>
+
+    <section class="overlay" id="overOverlay" hidden>
+      <h2>GAME OVER</h2>
+      <div id="overStats"></div>
+      <div id="overScores"></div>
+      <div class="row">
+        <button class="primary" id="againBtn">Play Again</button>
+        <button id="menuBtn">Menu</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="controls">
+    <button id="pauseBtn" disabled>⏸ Pause</button>
+    <button id="soundBtn" aria-pressed="true">🔊 Sound on</button>
+  </div>
+  <div id="hint">2-minute runs · 3 lives · levels speed up · high scores are saved in this browser (localStorage)</div>
+</div>
+
+<script>
+"use strict";
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const SPEEDS={chill:{mult:1,base:150,spawn:1050,label:'Chill'},normal:{mult:2,base:215,spawn:850,label:'Normal'},turbo:{mult:3,base:295,spawn:650,label:'Turbo'}};
+let speedKey='normal';
+let W=520,H=640,dpr=1;
+function resize(){
+  const r=canvas.getBoundingClientRect();dpr=Math.min(2,window.devicePixelRatio||1);
+  W=Math.max(300,r.width);H=Math.max(340,r.height);
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+  ship.x=Math.min(Math.max(ship.x,24),W-24);ship.y=Math.min(Math.max(ship.y,40),H-36);
+}
+window.addEventListener('resize',resize);
+
+const store={
+  get scores(){try{return JSON.parse(localStorage.getItem('neon-drift-scores')||'[]')}catch(e){return[]}},
+  set scores(v){try{localStorage.setItem('neon-drift-scores',JSON.stringify(v.slice(0,10)))}catch(e){}},
+  get stats(){try{return JSON.parse(localStorage.getItem('neon-drift-stats')||'{"games":0,"orbs":0,"best":0}')}catch(e){return{games:0,orbs:0,best:0}}},
+  set stats(v){try{localStorage.setItem('neon-drift-stats',JSON.stringify(v))}catch(e){}}
+};
+
+let state='menu',score=0,lives=3,level=1,streak=0,orbsGot=0,shield=0,invuln=0,elapsed=0,last=0,spawnT=0,orbT=0,pickT=0,shake=0;
+let entities=[],stars=[];
+const ship={x:260,y:520,vx:0,vy:0,r:15,targetX:null,targetY:null};
+const keys={};
+for(let i=0;i<90;i++)stars.push({x:Math.random(),y:Math.random(),s:Math.random()*1.8+.4,v:Math.random()*.5+.15});
+
+let audio=null,soundOn=true;
+function beep(freq,dur=.09,type='sine',gain=.05){
+  if(!soundOn)return;
+  try{
+    audio=audio||new (window.AudioContext||window.webkitAudioContext)();
+    if(audio.state==='suspended')audio.resume();
+    const o=audio.createOscillator(),g=audio.createGain();
+    o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(gain,audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+dur);
+    o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+dur);
+  }catch(e){}
+}
+const sfx={orb:()=>beep(660+Math.min(440,streak*35),.09,'sine',.055),hit:()=>beep(130,.22,'sawtooth',.08),
+  shield:()=>beep(440,.16,'triangle',.06),heart:()=>{beep(523,.12,'sine',.06);setTimeout(()=>beep(784,.14,'sine',.06),90)},
+  over:()=>beep(196,.4,'triangle',.07),level:()=>beep(880,.14,'triangle',.055)};
+
+function hud(){
+  $('scorePill').textContent='Score '+score;
+  $('livesPill').textContent='♥'.repeat(Math.max(0,lives))+'♡'.repeat(Math.max(0,3-lives))+(shield?' 🛡':'');
+  $('levelPill').textContent='Level '+level;
+  $('bestPill').textContent='Best '+Math.max(store.stats.best||0,score);
+}
+function scoreTable(el){
+  const s=store.scores,st=store.stats;
+  if(!s.length){el.innerHTML='<p>No high scores yet — be the first.</p>';return;}
+  el.innerHTML='<table><tr><th>#</th><th>Score</th><th>Level</th><th>Speed</th></tr>'+
+    s.map((r,i)=>`<tr><td>${i+1}</td><td>${r.score}</td><td>${r.level}</td><td>${r.speed}</td></tr>`).join('')+
+    `</table><p>Games played: ${st.games} · Total orbs: ${st.orbs}</p>`;
+}
+function show(id){
+  ['menu','pauseOverlay','overOverlay'].forEach(x=>$(x).hidden=x!==id);
+  if(!id)['menu','pauseOverlay','overOverlay'].forEach(x=>$(x).hidden=true);
+}
+function start(){
+  score=0;lives=3;level=1;streak=0;orbsGot=0;shield=0;invuln=0;elapsed=0;spawnT=0;orbT=250;pickT=6500;entities=[];
+  ship.x=W/2;ship.y=H-90;ship.vx=ship.vy=0;ship.targetX=ship.targetY=null;
+  state='playing';show(null);$('pauseBtn').disabled=false;$('pauseBtn').textContent='⏸ Pause';hud();beep(523,.1,'triangle',.05);
+}
+function gameOver(){
+  state='over';$('pauseBtn').disabled=true;sfx.over();
+  const st=store.stats;const isBest=score>(st.best||0);
+  st.games++;st.orbs+=orbsGot;st.best=Math.max(st.best||0,score);store.stats=st;
+  const scores=store.scores;scores.push({score,level,speed:SPEEDS[speedKey].label,date:new Date().toISOString()});
+  scores.sort((a,b)=>b.score-a.score);store.scores=scores;
+  const rank=scores.findIndex(r=>r.score===score&&r.level===level)+1;
+  $('overStats').innerHTML=`${isBest?'<div class="newbest">★ NEW BEST ★</div>':''}<p>Score <b>${score}</b> · Level ${level} · Orbs ${orbsGot} · Best streak bonus included${rank?` · Rank #${rank}`:''}</p>`;
+  scoreTable($('overScores'));show('overOverlay');hud();
+}
+function spawn(kind){
+  const x=24+Math.random()*(W-48);
+  entities.push({kind,x,y:-24,r:kind==='shard'?13:11,vy:0,vx:(Math.random()-.5)*36,rot:Math.random()*6.28,vr:(Math.random()-.5)*3});
+}
+function update(dt){
+  elapsed+=dt;
+  const newLevel=1+Math.floor(elapsed/18);
+  if(newLevel!==level){level=newLevel;sfx.level();}
+  const cfg=SPEEDS[speedKey],fall=cfg.base+level*16;
+  spawnT-=dt*1000;orbT-=dt*1000;pickT-=dt*1000;
+  if(spawnT<=0){spawn('shard');if(level>=3&&Math.random()<.35)spawn('shard');spawnT=Math.max(330,cfg.spawn-level*42);}
+  if(orbT<=0){spawn('orb');orbT=760+Math.random()*650;}
+  if(pickT<=0){spawn(Math.random()<.55?'shield':'heart');pickT=9000+Math.random()*7000;}
+
+  const accel=2600;
+  if(keys.ArrowLeft||keys.a)ship.vx-=accel*dt;
+  if(keys.ArrowRight||keys.d)ship.vx+=accel*dt;
+  if(keys.ArrowUp||keys.w)ship.vy-=accel*dt;
+  if(keys.ArrowDown||keys.s)ship.vy+=accel*dt;
+  if(ship.targetX!==null){
+    ship.vx+=(ship.targetX-ship.x)*14*dt*8;ship.vy+=(ship.targetY-ship.y)*14*dt*8;
+  }
+  ship.vx*=.86;ship.vy*=.86;ship.x+=ship.vx*dt;ship.y+=ship.vy*dt;
+  ship.x=Math.min(W-22,Math.max(22,ship.x));ship.y=Math.min(H-28,Math.max(34,ship.y));
+  invuln=Math.max(0,invuln-dt);shake=Math.max(0,shake-dt*3);
+
+  for(const e of entities){e.y+=(fall+(e.kind==='orb'?-28:0))*dt;e.x+=e.vx*dt;e.rot+=e.vr*dt;
+    if(e.x<16||e.x>W-16)e.vx*=-1;}
+  entities=entities.filter(e=>e.y<H+36);
+  for(let i=entities.length-1;i>=0;i--){
+    const e=entities[i],dx=e.x-ship.x,dy=e.y-ship.y;
+    if(dx*dx+dy*dy<(e.r+ship.r-2)*(e.r+ship.r-2)){
+      entities.splice(i,1);
+      if(e.kind==='orb'){streak++;orbsGot++;score+=(10+Math.min(40,streak*2))*cfg.mult;sfx.orb();}
+      else if(e.kind==='shield'){shield=1;score+=5*cfg.mult;sfx.shield();}
+      else if(e.kind==='heart'){lives=Math.min(3,lives+1);score+=5*cfg.mult;sfx.heart();}
+      else if(e.kind==='shard'){
+        if(invuln>0)continue;
+        if(shield){shield=0;invuln=1.1;sfx.shield();}
+        else{lives--;streak=0;invuln=1.4;shake=1;sfx.hit();if(lives<=0){hud();gameOver();return;}}
+      }
+      hud();
+    }
+  }
+  score+=dt*2*cfg.mult;score=Math.floor(score);hud();
+}
+function draw(){
+  ctx.save();
+  if(shake)ctx.translate((Math.random()-.5)*8*shake,(Math.random()-.5)*8*shake);
+  ctx.clearRect(-10,-10,W+20,H+20);
+  for(const s of stars){
+    let y=((s.y+performance.now()/90000*s.v)%1)*H;
+    ctx.fillStyle='rgba(180,240,255,.75)';ctx.beginPath();ctx.arc(s.x*W,y,s.s,0,6.29);ctx.fill();
+  }
+  ctx.strokeStyle='rgba(0,207,255,.13)';ctx.lineWidth=1;
+  for(let x=0;x<W;x+=44){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(const e of entities){
+    ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.rot);
+    if(e.kind==='orb'){
+      ctx.shadowColor='#ffd166';ctx.shadowBlur=18;ctx.fillStyle='#ffd166';
+      ctx.beginPath();ctx.arc(0,0,e.r,0,6.29);ctx.fill();
+      ctx.fillStyle='#fff3c4';ctx.beginPath();ctx.arc(-3,-3,4,0,6.29);ctx.fill();
+    }else if(e.kind==='shard'){
+      ctx.shadowColor='#ff2ea6';ctx.shadowBlur=16;ctx.fillStyle='#ff2ea6';
+      ctx.beginPath();ctx.moveTo(0,-16);ctx.lineTo(12,12);ctx.lineTo(0,5);ctx.lineTo(-12,12);ctx.closePath();ctx.fill();
+    }else{
+      ctx.font='22px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.shadowBlur=14;ctx.shadowColor=e.kind==='shield'?'#7df9ff':'#ff5f7a';
+      ctx.fillText(e.kind==='shield'?'🛡':'♥',0,0);
+    }
+    ctx.restore();
+  }
+  // ship
+  ctx.save();ctx.translate(ship.x,ship.y);
+  ctx.rotate(Math.max(-.45,Math.min(.45,ship.vx/900)));
+  if(invuln>0&&Math.floor(performance.now()/110)%2===0)ctx.globalAlpha=.35;
+  ctx.shadowColor='#00e5ff';ctx.shadowBlur=22;
+  const grad=ctx.createLinearGradient(0,-20,0,20);grad.addColorStop(0,'#bffcff');grad.addColorStop(.5,'#00cfff');grad.addColorStop(1,'#ff2ea6');
+  ctx.fillStyle=grad;ctx.beginPath();ctx.moveTo(0,-22);ctx.lineTo(15,16);ctx.lineTo(0,8);ctx.lineTo(-15,16);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,-4,4.5,0,6.29);ctx.fill();
+  if(shield){ctx.strokeStyle='rgba(125,249,255,.9)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,27,0,6.29);ctx.stroke();}
+  ctx.restore();
+  if(streak>=3){ctx.fillStyle='#ffd166';ctx.font='bold 15px system-ui';ctx.textAlign='center';ctx.fillText('STREAK ×'+streak,W/2,28);}
+  ctx.restore();
+}
+function loop(ts){
+  const dt=Math.min(.033,(ts-last)/1000||0);last=ts;
+  if(state==='playing')update(dt);
+  draw();requestAnimationFrame(loop);
+}
+function pointer(e){
+  const r=canvas.getBoundingClientRect();
+  const p=e.touches?e.touches[0]:e;
+  ship.targetX=p.clientX-r.left;ship.targetY=p.clientY-r.top-46;
+}
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);pointer(e);});
+canvas.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')pointer(e);});
+canvas.addEventListener('pointerup',()=>{ship.targetX=ship.targetY=null;});
+canvas.addEventListener('pointercancel',()=>{ship.targetX=ship.targetY=null;});
+window.addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();
+  if(e.key===' '||e.key==='p'||e.key==='P')togglePause();
+});
+window.addEventListener('keyup',e=>keys[e.key]=false);
+function togglePause(){
+  if(state==='playing'){state='paused';show('pauseOverlay');$('pauseBtn').textContent='▶ Resume';}
+  else if(state==='paused'){state='playing';show(null);$('pauseBtn').textContent='⏸ Pause';}
+}
+document.querySelectorAll('.speed').forEach(b=>b.addEventListener('click',()=>{
+  speedKey=b.dataset.speed;
+  document.querySelectorAll('.speed').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+  beep(700,.06,'sine',.04);
+}));
+$('playBtn').onclick=start;$('againBtn').onclick=start;
+$('resumeBtn').onclick=togglePause;$('pauseBtn').onclick=togglePause;
+$('quitBtn').onclick=$('menuBtn').onclick=()=>{state='menu';$('pauseBtn').disabled=true;scoreTable($('menuScores'));show('menu');hud();};
+$('soundBtn').onclick=()=>{
+  soundOn=!soundOn;$('soundBtn').textContent=soundOn?'🔊 Sound on':'🔇 Sound off';
+  $('soundBtn').setAttribute('aria-pressed',soundOn?'true':'false');if(soundOn)beep(660,.08);
+};
+resize();ship.x=W/2;ship.y=H-90;scoreTable($('menuScores'));hud();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
